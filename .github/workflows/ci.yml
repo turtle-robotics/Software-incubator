@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  python-syntax:
+    name: Python syntax check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile every Python file
+        run: |
+          find . -name "*.py" -not -path "./.git/*" -print0 | xargs -0 python -m py_compile
+
+  week-solutions:
+    name: Build week solution packages
+    runs-on: ubuntu-24.04
+    container: ros:jazzy-ros-base
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build every ROS 2 package under weeks/
+        shell: bash
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          mkdir -p /tmp/ws/src
+          find weeks -name package.xml -exec dirname {} \; | xargs -I{} cp -r {} /tmp/ws/src/
+          cd /tmp/ws
+          colcon build --event-handlers console_direct+
+      - name: Check week 2 executables
+        shell: bash
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          source /tmp/ws/install/setup.bash
+          ros2 pkg executables si_week2 | tee /tmp/exe.txt
+          for exe in joint_watcher wave key_teleop; do grep -q "si_week2 $exe" /tmp/exe.txt; done
+
+  turtle-image:
+    name: Build TURTLE image and workspace
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t turtle-si-ros2:ci .
+      - name: colcon build inside the image
+        run: |
+          docker run --rm -v "$PWD/ros2_ws:/ws" --entrypoint bash turtle-si-ros2:ci -c \
+            "source /opt/ros/jazzy/setup.bash && cp -r /ws/src /tmp/src && cd /tmp && colcon build --base-paths src"
+      - name: Import every registered turtle_control executable
+        # Fails until keyboard_teleop, leader_bridge and sim_recorder move into the package.
+        continue-on-error: true
+        run: |
+          docker run --rm -v "$PWD/ros2_ws:/ws" --entrypoint bash turtle-si-ros2:ci -c \
+            "source /opt/ros/jazzy/setup.bash && cp -r /ws/src /tmp/src && cd /tmp && colcon build --base-paths src >/dev/null && source install/setup.bash && \
+             for m in drive_turtle arm_control arm_keyboard_teleop keyboard_teleop leader_bridge sim_recorder; do python3 -c \"import turtle_control.\$m\" || exit 1; done"

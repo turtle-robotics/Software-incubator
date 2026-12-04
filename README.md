@@ -1,283 +1,98 @@
-# TURTLE Robotics SI — ROS 2 + Gazebo Workspace
+# TURTLE Robotics Software Incubator
 
-A Docker-based ROS 2 Jazzy + Gazebo Harmonic environment for TURTLE Robotics
-Supplemental Instruction (SI) sessions.  
-Adapted from the POBS project structure.
+The Software Incubator (SI) takes complete beginners from zero to teaching a real
+robotic arm, the SO-ARM101, to do a task on its own in 9 weeks.
 
----
+The semester has one arc: **script it, show it, let it learn.**
 
-## What's Inside
+| Week | Topic | Robot milestone |
+|---|---|---|
+| [1](weeks/week01) | Environment setup and robotics foundations | Docker + ROS 2 + Gazebo running, arms calibrated, first teleop |
+| [2](weeks/week02) | ROS 2 fundamentals | Teleop the SO-ARM101 in Gazebo with your own node |
+| [3](weeks/week03) | Transformations in Python | Forward kinematics checked against the real arm |
+| [4](weeks/week04) | Control and hardware interfaces | Scripted pick and place in sim, then on the real arm |
+| [5](weeks/week05) | Robot data and intro to ML | Record demonstration datasets |
+| [6](weeks/week06) | Imitation learning | Train an ACT policy |
+| [7](weeks/week07) | Evaluation and deployment | Run the learned policy on the arm |
+| [8](weeks/week08) | Reinforcement learning | Train a reach task in MuJoCo |
+| [9](weeks/week09) | Sim-to-real and showcase | Deploy and present |
 
-| Package | Purpose |
-|---|---|
-| `turtle_gazebo` | Gazebo world, `turtle_bot` SDF model, launch files |
-| `turtle_control` | Python drive node — students edit this |
+Each week folder has a README with the hands-on steps, deliverable, and common
+mistakes, plus a `solution/` folder.
 
-The **turtle_bot** is a differential-drive robot (orange body, two driven wheels,
-two passive caster balls). It responds to `geometry_msgs/Twist` on
-`/model/turtle_bot/cmd_vel`.
+## Setup
 
----
+Your laptop runs two separate environments. Only one of them talks to the arm.
 
-## Prerequisites
+| Environment | What runs there | How |
+|---|---|---|
+| Docker container | ROS 2 Jazzy, Gazebo Harmonic | Browser desktop at http://localhost:6080 |
+| Conda env `lerobot` | LeRobot (arm calibration, teleop, recording, training), later MuJoCo | Native on Windows, Mac, or Linux |
 
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Windows/Mac)
-  or Docker Engine (Linux)
-- [Docker Compose](https://docs.docker.com/compose/) (bundled with Docker Desktop)
+The arm stays native because USB passthrough into Docker was unreliable.
+Simulation needs no USB, so it lives in Docker.
 
----
+Full setup steps are in [Week 1](weeks/week01/README.md). The short version:
 
-## Quick Start
+```bash
+# ROS 2 + Gazebo (browser desktop)
+docker run -d --name si_ros2 -p 6080:80 --shm-size=2g \
+  --security-opt seccomp=unconfined \
+  -v si_ros2_ws:/home/ubuntu/ros2_ws \
+  ghcr.io/tiryoh/ros2-desktop-vnc:jazzy
 
-### 1 — Build the image (one time)
+# LeRobot (native)
+conda create -y -n lerobot python=3.12
+conda activate lerobot
+conda install -y ffmpeg -c conda-forge
+pip install "lerobot[feetech]"
+```
+
+## Repository layout
+
+```
+weeks/                  # one folder per week: README + solution code
+ros2_ws/src/            # TURTLE Gazebo packages (turtle_gazebo, turtle_control)
+docs/                   # student handbook
+Dockerfile, compose*.yaml, *.cmd, *.ps1   # TURTLE ROS 2 image (see below)
+```
+
+## TURTLE Gazebo packages (in progress)
+
+`ros2_ws/src` holds TURTLE's own simulation: a `turtle_bot` differential-drive
+robot and an SO-101 model controlled with one `std_msgs/Float64` topic per joint
+(`/so101/shoulder_pan`, ..., `/so101/gripper`). It builds with the repo's own
+Docker image:
 
 ```bash
 docker compose build
-```
-
-### 2 — Start the container
-
-```bash
 docker compose up -d
 docker compose exec ros bash
+cd ~/ros2_ws && colcon build --symlink-install && source install/setup.bash
+ros2 launch turtle_gazebo simulation.launch.py              # turtle_bot
+ros2 launch turtle_gazebo arm_teleop.launch.py              # SO-101 arm lab
 ```
 
-### 3 — Build the ROS 2 workspace (inside the container)
-
-```bash
-cd ~/ros2_ws
-colcon build --symlink-install
-source install/setup.bash
-```
-
-### 4 — Launch Gazebo with the turtle_bot
-
-```bash
-ros2 launch turtle_gazebo simulation.launch.py
-```
-
-Gazebo opens, loads an empty world, and spawns the orange turtle_bot after ~3 s.
-
-### 5 — Run the drive node (new terminal tab in the container)
-
-```bash
-docker compose exec ros bash
-source ~/ros2_ws/install/setup.bash
-ros2 run turtle_control drive_turtle
-```
-
-The robot drives forward for 3 s, turns left for 2 s, then stops.
-
----
-
-## Useful Commands
-
-### Check what topics are available
-
-```bash
-ros2 topic list
-```
-
-You should see `/model/turtle_bot/cmd_vel` and `/model/turtle_bot/odom`.
-
-### Send a velocity command manually
-
-```bash
-# Drive forward at 0.2 m/s
-ros2 topic pub --once /model/turtle_bot/cmd_vel geometry_msgs/Twist \
-  "{linear: {x: 0.2}, angular: {z: 0.0}}"
-
-# Turn left at 0.5 rad/s
-ros2 topic pub --once /model/turtle_bot/cmd_vel geometry_msgs/Twist \
-  "{linear: {x: 0.0}, angular: {z: 0.5}}"
-
-# Stop
-ros2 topic pub --once /model/turtle_bot/cmd_vel geometry_msgs/Twist \
-  "{linear: {x: 0.0}, angular: {z: 0.0}}"
-```
-
-### Echo odometry
-
-```bash
-ros2 topic echo /model/turtle_bot/odom
-```
-
----
-
-## Launch with the SO-101 Arm
-
-To spawn both the turtle_bot and the SO-101 arm in the same world:
-
-```bash
-ros2 launch turtle_gazebo simulation_with_arm.launch.py
-```
-
-The arm spawns at x=1.0 m (to the right of the robot). Each joint is controlled
-by its own topic and responds to `std_msgs/Float64` angle commands in radians.
-
-### How Joint Control Works
-
-Each joint is controlled by publishing an **angle in radians** to its topic.
-You say "go to this angle" and the Gazebo PID controller moves the joint there smoothly.
-
-| Joint | What it does | Range | Notes |
-|---|---|---|---|
-| `shoulder_pan` | Rotates the whole arm left/right (turntable) | -3.14 to +3.14 | `+1.57` = 90° left, `-1.57` = 90° right |
-| `shoulder_lift` | Tilts upper arm forward/back | -1.57 to +1.57 | `0` = straight up, `-0.5` = leaning forward |
-| `elbow_flex` | Bends the elbow | -2.70 to +2.70 | `+1.0` = bent inward |
-| `wrist_flex` | Tilts the wrist up/down | -1.57 to +1.57 | `±1.0` = tilted |
-| `wrist_roll` | Spins the wrist like a screwdriver | -3.14 to +3.14 | `+3.14` = full spin |
-| `gripper` | Opens/closes the gripper | 0 to 1.57 | `0` = open, `1.57` = closed |
-
-A single command moves one joint and holds it there:
-```bash
-# Move shoulder_pan to 0.5 rad and hold
-ros2 topic pub --once /so101/shoulder_pan std_msgs/Float64 "data: 0.5"
-```
-
-In Python (inside `arm_control.py`) it is the same thing:
-```python
-self.send("shoulder_pan", 0.785)   # 45 degrees left
-self.send("gripper", 1.57)         # close gripper
-```
-
-There are no arrow keys — just pick a joint, pick an angle, publish it.
-
----
-
-### Control the arm manually
-
-```bash
-# Pan the base left 45 degrees
-ros2 topic pub --once /so101/shoulder_pan std_msgs/Float64 "data: 0.785"
-
-# Lift the shoulder
-ros2 topic pub --once /so101/shoulder_lift std_msgs/Float64 "data: -0.5"
-
-# Flex the elbow
-ros2 topic pub --once /so101/elbow_flex std_msgs/Float64 "data: 0.8"
-
-# Close the gripper
-ros2 topic pub --once /so101/gripper std_msgs/Float64 "data: 1.57"
-
-# Open the gripper
-ros2 topic pub --once /so101/gripper std_msgs/Float64 "data: 0.0"
-```
-
-### Run the arm demo node
-
-```bash
-ros2 run turtle_control arm_control
-```
-
-Runs a 7-step sequence: home → pan → lift → flex elbow → close gripper →
-open gripper → home.  Edit `arm_control.py`'s `run_sequence()` to make your own.
-
-### Watch joint states
-
-```bash
-ros2 topic echo /so101/joint_states
-```
-
----
-
-## Week 6 — SI Exercise
-
-**Goal:** Understand ROS 2 topics and open-loop robot motion.
-
-Edit `ros2_ws/src/turtle_control/turtle_control/drive_turtle.py` and complete
-the `timer_callback` function so the robot:
-
-1. Drives **forward** at `0.3 m/s` for **3 seconds**
-2. **Turns left** at `0.5 rad/s` for **2 seconds**
-3. **Stops**
-
-Then rebuild and run:
-
-```bash
-colcon build --symlink-install
-ros2 run turtle_control drive_turtle
-```
-
-**Questions to answer:**
-1. What message type does `cmd_vel` use? What are its fields?
-2. What does `angular.z` positive vs negative do?
-3. What happens if you increase `linear.x` to `1.0`?
-
----
-
-## Week 9 — SI Exercise (Advanced)
-
-**Goal:** Use odometry feedback for closed-loop control.
-
-Extend `drive_turtle.py` to subscribe to `/model/turtle_bot/odom` and:
-
-1. Drive forward **exactly 1 meter** (use position feedback to stop)
-2. Turn **exactly 90 degrees** (use orientation feedback to stop)
-
-Skeleton to get you started:
-
-```python
-from nav_msgs.msg import Odometry
-import math
-
-# In __init__:
-self.odom_sub = self.create_subscription(Odometry, "/model/turtle_bot/odom", self.odom_callback, 10)
-self.current_x = 0.0
-self.current_y = 0.0
-self.current_yaw = 0.0
-
-# New callback:
-def odom_callback(self, msg):
-    self.current_x = msg.pose.pose.position.x
-    self.current_y = msg.pose.pose.position.y
-    # Convert quaternion → yaw
-    q = msg.pose.pose.orientation
-    self.current_yaw = math.atan2(
-        2*(q.w*q.z + q.x*q.y),
-        1 - 2*(q.y**2 + q.z**2)
-    )
-```
-
----
+The SO-101 world has known issues being fixed (arm not spawning, base not
+anchored, missing ROS bridge in `simulation_with_arm.launch.py`, missing `xterm`,
+helper scripts outside the package). Until then, the weekly material uses
+[adoodevv/so101_ros2](https://github.com/adoodevv/so101_ros2) for the arm sim.
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
-| `colcon build` fails with "package not found" | Run `rosdep update && rosdep install --from-paths src -i -y` first |
-| Gazebo opens but robot doesn't appear | Wait 5 s; the spawn is delayed. Check the terminal for spawn errors. |
-| `/model/turtle_bot/cmd_vel` not in `ros2 topic list` | The robot hasn't spawned yet, or Gazebo crashed. Restart the launch. |
-| `docker compose build` is very slow | Normal on first build — the image is ~2 GB. Subsequent builds are cached. |
+| `Package '...' not found` | `source install/setup.bash` in every new terminal, after every build |
+| `lerobot-...: command not found` | `conda activate lerobot` |
+| Gazebo black or very slow | Recreate the container with `--shm-size=2g`; inside, try `export LIBGL_ALWAYS_SOFTWARE=1` |
+| Arm port errors | Rerun `lerobot-find-port`; close any other program using the port |
 
----
+## Contributing
 
-## File Structure
+Open an issue or a pull request. CI builds the Docker image, the TURTLE packages,
+and every week's solution package on each push.
 
-```
-turtle-si/
-├── Dockerfile                          # ROS 2 Jazzy + Gazebo Harmonic image
-├── compose.yaml                        # Main Docker Compose file
-├── compose.gui-wslg.yaml               # WSLg / X11 overlay for GUI on Windows
-├── docker/
-│   └── entrypoint.sh
-└── ros2_ws/
-    └── src/
-        ├── turtle_gazebo/              # Simulation package
-        │   ├── launch/
-        │   │   ├── simulation.launch.py            ← robot only
-        │   │   └── simulation_with_arm.launch.py   ← robot + arm
-        │   ├── models/
-        │   │   ├── turtle_bot/
-        │   │   │   ├── model.config
-        │   │   │   └── model.sdf       ← diff-drive robot
-        │   │   └── so101_arm/
-        │   │       ├── model.config
-        │   │       └── model.sdf       ← 6-DOF arm
-        │   └── worlds/
-        │       └── empty.sdf
-        └── turtle_control/             # Student code lives here
-            └── turtle_control/
-                ├── drive_turtle.py     ← EDIT THIS (Week 6)
-                └── arm_control.py      ← EDIT THIS (Week 9)
-```
+## License
+
+[MIT](LICENSE). The SO-101 meshes come from
+[TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100) (Apache-2.0).
